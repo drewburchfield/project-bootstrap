@@ -93,6 +93,8 @@ On non-Claude hosts: **do not** require `/review-pr` or `pr-review-toolkit:*` ag
 
 For each mandatory pass (`code-correctness`, `silent-failures`, `tests`, `types` if typed, `comments`, `simplify`, `spec-conformance` if a spec source exists), emit the artifact shape from SPEC (checked list, findings or `none_found: true` with non-empty checked).
 
+Across every pass, flag **unrequested defensive drift**: silent requirement drops, unrequested policy/moral/privacy filters, arbitrary hardcoded caps/timeouts, and premature or over-mocked test ceremony added outside the task's scope.
+
 ### Tier declaration (required every run)
 
 Emit `tier_declaration` from SPEC: host, adapter, tier (T3|T2|T1|T0), execution_mode, passes_completed, passes_skipped, capabilities, gate_status (Pass|Blocked|Incomplete).
