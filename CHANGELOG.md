@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.5.2] - 2026-12-02
+
+### Changed
+- quality-gate: every pass flags unrequested defensive drift (silently dropped requirements, unrequested policy, moral or privacy filters, arbitrary hardcoded caps or timeouts, and premature or over-mocked tests added outside the task's scope)
+
 ## [1.5.1] - 2026-07-16
 
 ### Added

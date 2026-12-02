@@ -5,7 +5,7 @@ description: >
   "PR review cycle", or wants a structured pre-merge review with remediation.
   Multi-harness Review Suite (shared lenses + host adapters). Optional external bots
   (Devin, CodeRabbit). Prefer ship-loop for greenlit merge/CI babysit.
-version: 1.5.1
+version: 1.5.2
 ---
 
 # Quality Gate
