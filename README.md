@@ -59,7 +59,7 @@ claude plugins install project-bootstrap@not-my-job
 
 ## Version
 
-**1.5.1** (tag `v1.5.1`): spec-conformance lens (mattpocock code-review Spec axis, eval-backed) + Fowler smell baseline in simplify. See [CHANGELOG](CHANGELOG.md).
+**1.5.2** (tag `v1.5.2`): quality-gate flags unrequested defensive drift across every pass. 1.5.1 added the spec-conformance lens and the Fowler smell baseline in simplify. See [CHANGELOG](CHANGELOG.md).
 
 ## Review Suite (v1.5)
 

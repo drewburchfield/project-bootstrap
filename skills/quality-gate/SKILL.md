@@ -5,7 +5,7 @@ description: >
   "PR review cycle", or wants a structured pre-merge review with remediation.
   Multi-harness Review Suite (shared lenses + host adapters). Optional external bots
   (Devin, CodeRabbit). Prefer ship-loop for greenlit merge/CI babysit.
-version: 1.5.1
+version: 1.5.2
 ---
 
 # Quality Gate
@@ -92,6 +92,8 @@ On non-Claude hosts: **do not** require `/review-pr` or `pr-review-toolkit:*` ag
 ### Pass artifacts (required for Pass)
 
 For each mandatory pass (`code-correctness`, `silent-failures`, `tests`, `types` if typed, `comments`, `simplify`, `spec-conformance` if a spec source exists), emit the artifact shape from SPEC (checked list, findings or `none_found: true` with non-empty checked).
+
+Across every pass, flag **unrequested defensive drift**: silent requirement drops, unrequested policy/moral/privacy filters, arbitrary hardcoded caps/timeouts, and premature or over-mocked test ceremony added outside the task's scope.
 
 ### Tier declaration (required every run)
 
