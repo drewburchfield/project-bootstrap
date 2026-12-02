@@ -41,7 +41,7 @@ if git rev-parse --git-dir > /dev/null 2>&1; then
 else
   echo -e "${RED}✗${NC}"
   echo "  Error: Not in a git repository"
-  ((ERRORS++))
+  ERRORS=$((ERRORS + 1))
 fi
 
 # Check 2: On feature branch (not master/main)
@@ -51,13 +51,13 @@ CURRENT_BRANCH=$(git branch --show-current 2>/dev/null || echo "")
 if [ -z "$CURRENT_BRANCH" ]; then
   echo -e "${RED}✗${NC}"
   echo "  Error: Detached HEAD state"
-  ((ERRORS++))
+  ERRORS=$((ERRORS + 1))
 elif [ "$CURRENT_BRANCH" = "master" ] || [ "$CURRENT_BRANCH" = "main" ]; then
   echo -e "${RED}✗${NC}"
   echo "  Error: On branch '$CURRENT_BRANCH'"
   echo "  Cannot create PR from master/main branch"
   echo "  Create a feature branch: git checkout -b feature/branch-name"
-  ((ERRORS++))
+  ERRORS=$((ERRORS + 1))
 else
   echo -e "${GREEN}✓${NC} (on $CURRENT_BRANCH)"
 fi
@@ -73,7 +73,7 @@ else
   git status --short
   echo ""
   echo "  Commit or stash changes before running quality gate"
-  ((ERRORS++))
+  ERRORS=$((ERRORS + 1))
 fi
 
 # Check 4: Branch has commits ahead of master
@@ -84,7 +84,7 @@ if [ "$AHEAD_COUNT" -eq 0 ]; then
   echo -e "${YELLOW}⚠${NC}"
   echo "  Warning: No commits ahead of origin/master"
   echo "  Nothing to review in PR"
-  ((WARNINGS++))
+  WARNINGS=$((WARNINGS + 1))
 else
   echo -e "${GREEN}✓${NC} ($AHEAD_COUNT commit(s) ahead)"
 fi
@@ -101,13 +101,13 @@ if git rev-parse --verify "origin/$CURRENT_BRANCH" &>/dev/null; then
   if [ "$LOCAL_SHA" != "$REMOTE_SHA" ]; then
     echo -e "  ${YELLOW}⚠ Local branch differs from remote${NC}"
     echo "    Run: git push"
-    ((WARNINGS++))
+    WARNINGS=$((WARNINGS + 1))
   fi
 else
   echo -e "${YELLOW}⚠${NC}"
   echo "  Warning: Branch not pushed to remote"
   echo "  Will need to push before creating PR"
-  ((WARNINGS++))
+  WARNINGS=$((WARNINGS + 1))
 fi
 
 # Check 6: GitHub CLI available
@@ -121,13 +121,13 @@ if command -v gh &> /dev/null; then
   else
     echo -e "  ${RED}✗ Not authenticated${NC}"
     echo "    Run: gh auth login"
-    ((ERRORS++))
+    ERRORS=$((ERRORS + 1))
   fi
 else
   echo -e "${RED}✗${NC}"
   echo "  Error: gh CLI not found"
   echo "  Install: brew install gh (macOS) or https://cli.github.com"
-  ((ERRORS++))
+  ERRORS=$((ERRORS + 1))
 fi
 
 # Check 7: Linear issue (if provided)
@@ -142,21 +142,21 @@ if [ -n "$LINEAR_ISSUE" ]; then
         echo -e "${RED}✗${NC}"
         echo "  Error: Issue $LINEAR_ISSUE is $ISSUE_STATUS"
         echo "  Cannot work on completed/canceled issues"
-        ((ERRORS++))
+        ERRORS=$((ERRORS + 1))
       else
         echo -e "${GREEN}✓${NC} ($LINEAR_ISSUE - $ISSUE_STATUS)"
       fi
     else
       echo -e "${RED}✗${NC}"
       echo "  Error: Issue $LINEAR_ISSUE not found"
-      ((ERRORS++))
+      ERRORS=$((ERRORS + 1))
     fi
   else
     echo -e "${YELLOW}⚠${NC}"
     echo "  Warning: linear CLI not found"
     echo "  Install: npm install -g @linear/cli"
     echo "  Or skip Linear integration: /quality-gate --no-issue"
-    ((WARNINGS++))
+    WARNINGS=$((WARNINGS + 1))
   fi
 else
   echo -n "Checking Linear integration... "

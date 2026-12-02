@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # parse-pr-comments.sh - Extract and categorize PR comments from external tools and reviewers
 # Usage: ./parse-pr-comments.sh <pr-number>
+#
+# Reads conversation comments, review summaries, and inline review comments,
+# groups them by author, and counts severity markers per author. Works on the
+# macOS system bash (3.2): all grouping happens in jq.
 
 set -euo pipefail
 
@@ -12,178 +16,115 @@ if [ -z "$PR_NUMBER" ]; then
   exit 1
 fi
 
-# Colors for output
-RED='\033[0;31m'
+BLUE='\033[0;34m'
 YELLOW='\033[1;33m'
 GREEN='\033[0;32m'
-BLUE='\033[0;34m'
-NC='\033[0m' # No Color
+NC='\033[0m'
 
-echo "Fetching comments from PR #$PR_NUMBER..."
-
-# Fetch PR comments as JSON
-COMMENTS=$(gh pr view "$PR_NUMBER" --json comments 2>/dev/null || {
+fetch_failed() {
   echo "Error: Could not fetch PR #$PR_NUMBER"
   echo "Check that:"
   echo "  1. PR exists"
   echo "  2. You have access to the repository"
   echo "  3. gh CLI is authenticated (gh auth status)"
   exit 1
-})
+}
 
-# Check if there are any comments
-COMMENT_COUNT=$(echo "$COMMENTS" | jq '.comments | length')
+echo "Fetching comments from PR #$PR_NUMBER..."
 
+if ! VIEW=$(gh pr view "$PR_NUMBER" --json comments,reviews 2>/dev/null); then
+  fetch_failed
+fi
+# Inline review comments (where Devin, CodeRabbit and others post findings).
+if ! INLINE=$(gh api --paginate "repos/{owner}/{repo}/pulls/$PR_NUMBER/comments" 2>/dev/null); then
+  fetch_failed
+fi
+
+# One flat list of {author, body}, inline comments included.
+ALL=$(jq -n --argjson v "$VIEW" --argjson i "$(echo "$INLINE" | jq -s 'add // []')" '
+  [ ($v.comments[]? | {author: .author.login, body: .body}),
+    ($v.reviews[]?  | select((.body // "") != "") | {author: .author.login, body: .body}),
+    ($i[]?          | {author: .user.login, body: .body}) ]')
+
+COMMENT_COUNT=$(echo "$ALL" | jq 'length')
 if [ "$COMMENT_COUNT" -eq 0 ]; then
   echo "No comments found on PR #$PR_NUMBER"
   exit 0
 fi
-
 echo "Found $COMMENT_COUNT comment(s)"
 echo ""
 
-# External automated review tools to detect
-EXTERNAL_TOOLS=(
-  "devin-ai"
-  "coderabbit"
-  "renovate"
-  "dependabot"
-  "sonarcloud"
-  "codecov"
-  "github-advanced-security"
-  "snyk-bot"
-  "gitguardian"
-)
+# Categorize and group by author in jq. Every comment from an author is kept.
+GROUPED=$(echo "$ALL" | jq '
+  def external: test("devin|coderabbit|renovate|dependabot|sonarcloud|codecov|github-advanced-security|snyk-bot|gitguardian"; "i");
+  def agent: test("\\[(code-reviewer|silent-failure-hunter|code-simplifier|comment-analyzer|pr-test-analyzer|type-design-analyzer)\\]");
+  def count($re): [scan($re)] | length;
+  map(. + {category: (if (.body | agent) then "agent" elif (.author | external) then "external" else "manual" end)})
+  | group_by(.category)
+  | map({key: .[0].category, value: (group_by(.author) | map({
+      author: .[0].author,
+      comments: length,
+      body: (map(.body) | join("\n")),
+    }))})
+  | from_entries
+  | {external: (.external // []), agent: (.agent // []), manual: (.manual // [])}
+  | .external |= map(. + {
+      critical: (.body | count("🔴|CRITICAL|BLOCKER")),
+      high:     (.body | count("🟠|⚠️|HIGH|MAJOR")),
+      medium:   (.body | count("🟡|MEDIUM|MODERATE")),
+      low:      (.body | count("🔵|💡|🔍|LOW|INFO")),
+      positive: (.body | count("✅|POSITIVE|LGTM"))})
+  | .agent |= map(. + {agents: ([.body | scan("\\[(code-reviewer|silent-failure-hunter|code-simplifier|comment-analyzer|pr-test-analyzer|type-design-analyzer)\\]")[0]] | group_by(.) | map({name: .[0], findings: length}))})
+')
 
-# Categories
-declare -A EXTERNAL_COMMENTS
-declare -A MANUAL_COMMENTS
-declare -A AGENT_COMMENTS
-
-# Parse comments and categorize
-while IFS= read -r comment; do
-  AUTHOR=$(echo "$comment" | jq -r '.author.login')
-  BODY=$(echo "$comment" | jq -r '.body')
-  CREATED_AT=$(echo "$comment" | jq -r '.createdAt')
-
-  # Check if it's an external tool
-  IS_EXTERNAL=false
-  for tool in "${EXTERNAL_TOOLS[@]}"; do
-    if [[ "$AUTHOR" == *"$tool"* ]] || [[ "$AUTHOR" == "$tool" ]]; then
-      EXTERNAL_COMMENTS["$AUTHOR"]="$BODY"
-      IS_EXTERNAL=true
-      break
-    fi
-  done
-
-  # Check if it's from pr-review-toolkit agents
-  if [[ "$BODY" == *"[code-reviewer]"* ]] || \
-     [[ "$BODY" == *"[silent-failure-hunter]"* ]] || \
-     [[ "$BODY" == *"[code-simplifier]"* ]] || \
-     [[ "$BODY" == *"[comment-analyzer]"* ]] || \
-     [[ "$BODY" == *"[pr-test-analyzer]"* ]] || \
-     [[ "$BODY" == *"[type-design-analyzer]"* ]]; then
-    AGENT_COMMENTS["$AUTHOR"]="$BODY"
-  elif [ "$IS_EXTERNAL" = false ]; then
-    # It's a manual comment
-    MANUAL_COMMENTS["$AUTHOR"]="$BODY"
-  fi
-done < <(echo "$COMMENTS" | jq -c '.comments[]')
-
-# Output categorized findings
 echo "========================================="
 echo "PR #$PR_NUMBER Comment Analysis"
 echo "========================================="
 echo ""
 
-# External Tool Comments
-if [ ${#EXTERNAL_COMMENTS[@]} -gt 0 ]; then
-  echo -e "${BLUE}📡 External Automated Tools (${#EXTERNAL_COMMENTS[@]} tool(s))${NC}"
+N_EXTERNAL=$(echo "$GROUPED" | jq '.external | length')
+N_AGENT=$(echo "$GROUPED" | jq '.agent | length')
+N_MANUAL=$(echo "$GROUPED" | jq '.manual | length')
+
+if [ "$N_EXTERNAL" -gt 0 ]; then
+  echo -e "${BLUE}📡 External Automated Tools ($N_EXTERNAL tool(s))${NC}"
   echo ""
-
-  for author in "${!EXTERNAL_COMMENTS[@]}"; do
-    echo -e "  ${GREEN}[$author]${NC}"
-
-    # Count findings by severity
-    BODY="${EXTERNAL_COMMENTS[$author]}"
-    CRITICAL_COUNT=$(echo "$BODY" | grep -c "🔴\|CRITICAL\|BLOCKER" || true)
-    HIGH_COUNT=$(echo "$BODY" | grep -c "🟠\|⚠️\|HIGH\|MAJOR" || true)
-    MEDIUM_COUNT=$(echo "$BODY" | grep -c "🟡\|MEDIUM\|MODERATE" || true)
-    LOW_COUNT=$(echo "$BODY" | grep -c "🔵\|💡\|LOW\|INFO" || true)
-    POSITIVE_COUNT=$(echo "$BODY" | grep -c "✅\|POSITIVE\|LGTM" || true)
-
-    [ "$CRITICAL_COUNT" -gt 0 ] && echo -e "    🔴 Critical: $CRITICAL_COUNT"
-    [ "$HIGH_COUNT" -gt 0 ] && echo -e "    🟠 High: $HIGH_COUNT"
-    [ "$MEDIUM_COUNT" -gt 0 ] && echo -e "    🟡 Medium: $MEDIUM_COUNT"
-    [ "$LOW_COUNT" -gt 0 ] && echo -e "    🔵 Low: $LOW_COUNT"
-    [ "$POSITIVE_COUNT" -gt 0 ] && echo -e "    ✅ Positive: $POSITIVE_COUNT"
-
-    echo ""
-  done
+  echo "$GROUPED" | jq -r '.external[] |
+    "  [\(.author)] \(.comments) comment(s)",
+    (if .critical > 0 then "    🔴 Critical: \(.critical)" else empty end),
+    (if .high > 0 then "    🟠 High: \(.high)" else empty end),
+    (if .medium > 0 then "    🟡 Medium: \(.medium)" else empty end),
+    (if .low > 0 then "    🔵 Low: \(.low)" else empty end),
+    (if .positive > 0 then "    ✅ Positive: \(.positive)" else empty end),
+    ""'
 fi
 
-# Agent Comments
-if [ ${#AGENT_COMMENTS[@]} -gt 0 ]; then
-  echo -e "${YELLOW}🤖 pr-review-toolkit Agents (${#AGENT_COMMENTS[@]} comment(s))${NC}"
+if [ "$N_AGENT" -gt 0 ]; then
+  echo -e "${YELLOW}🤖 pr-review-toolkit Agents ($N_AGENT author(s))${NC}"
   echo ""
-
-  for author in "${!AGENT_COMMENTS[@]}"; do
-    echo -e "  ${GREEN}[$author]${NC}"
-
-    # Parse agent findings
-    BODY="${AGENT_COMMENTS[$author]}"
-
-    # Count by agent type
-    for agent in "code-reviewer" "silent-failure-hunter" "code-simplifier" "comment-analyzer" "pr-test-analyzer" "type-design-analyzer"; do
-      if echo "$BODY" | grep -q "\[$agent\]"; then
-        COUNT=$(echo "$BODY" | grep -c "\[$agent\]" || true)
-        echo "    [$agent]: $COUNT finding(s)"
-      fi
-    done
-
-    echo ""
-  done
+  echo "$GROUPED" | jq -r '.agent[] | "  [\(.author)]", (.agents[] | "    [\(.name)]: \(.findings) finding(s)"), ""'
 fi
 
-# Manual Reviewer Comments
-if [ ${#MANUAL_COMMENTS[@]} -gt 0 ]; then
-  echo -e "${GREEN}👤 Manual Reviewers (${#MANUAL_COMMENTS[@]} reviewer(s))${NC}"
+if [ "$N_MANUAL" -gt 0 ]; then
+  echo -e "${GREEN}👤 Manual Reviewers ($N_MANUAL reviewer(s))${NC}"
   echo ""
-
-  for author in "${!MANUAL_COMMENTS[@]}"; do
-    echo -e "  ${GREEN}[$author]${NC}"
-
-    # Show snippet of comment
-    BODY="${MANUAL_COMMENTS[$author]}"
-    SNIPPET=$(echo "$BODY" | head -n 3 | tr '\n' ' ' | cut -c1-80)
-    echo "    ${SNIPPET}..."
-    echo ""
-  done
+  echo "$GROUPED" | jq -r '.manual[] | "  [\(.author)] \(.comments) comment(s)", "    \(.body | split("\n")[:3] | join(" ") | .[:80])...", ""'
 fi
 
-# Summary
 echo "========================================="
 echo "Summary"
 echo "========================================="
 echo ""
 echo "Total Comments: $COMMENT_COUNT"
-echo "  - External Tools: ${#EXTERNAL_COMMENTS[@]}"
-echo "  - Agent Reviews: ${#AGENT_COMMENTS[@]}"
-echo "  - Manual Reviewers: ${#MANUAL_COMMENTS[@]}"
+echo "  - External Tools: $N_EXTERNAL"
+echo "  - Agent Reviews: $N_AGENT"
+echo "  - Manual Reviewers: $N_MANUAL"
 echo ""
 
-# Export for downstream processing
-FINDINGS_JSON=$(cat <<EOF
-{
-  "pr_number": $PR_NUMBER,
-  "total_comments": $COMMENT_COUNT,
-  "external_tools": ${#EXTERNAL_COMMENTS[@]},
-  "agent_reviews": ${#AGENT_COMMENTS[@]},
-  "manual_reviews": ${#MANUAL_COMMENTS[@]},
-  "timestamp": "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-}
-EOF
-)
-
-echo "$FINDINGS_JSON" > /tmp/pr-${PR_NUMBER}-findings.json
-echo "Findings exported to: /tmp/pr-${PR_NUMBER}-findings.json"
+OUT="${TMPDIR:-/tmp}/pr-${PR_NUMBER}-findings.json"
+jq -n --argjson pr "$PR_NUMBER" --argjson total "$COMMENT_COUNT" --argjson g "$GROUPED" \
+  --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+  '{pr_number: $pr, total_comments: $total,
+    external_tools: ($g.external | length), agent_reviews: ($g.agent | length), manual_reviews: ($g.manual | length),
+    external: ($g.external | map(del(.body))), timestamp: $ts}' > "$OUT"
+echo "Findings exported to: $OUT"

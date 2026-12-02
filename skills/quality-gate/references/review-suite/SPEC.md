@@ -29,6 +29,8 @@ Produce evidence-backed findings across independent review lenses, synthesize se
 
 Non-code docs-only diffs: run at least `comments` + `code-correctness` (as content accuracy) or mark suite **Incomplete** with reason.
 
+Every pass also flags **unrequested defensive drift** in its lane: silently dropped requirements, unrequested policy, moral or privacy filters, arbitrary hardcoded caps or timeouts, and premature or over-mocked tests added outside the task's scope.
+
 ---
 
 ## Severity
@@ -165,6 +167,6 @@ Thin host skills load this SPEC and the adapter. They must not embed other hosts
 
 ## Version
 
-- Spec version: `1.1.0` (ships with project-bootstrap 1.5.1; adds `spec-conformance` lens, adapted from mattpocock/skills code-review Spec axis; adds Fowler smell baseline to `simplify`)
+- Spec version: `1.1.1` (ships with project-bootstrap 1.5.2; adds the cross-pass defensive drift rule). 1.1.0 shipped with 1.5.1 and added the `spec-conformance` lens, adapted from mattpocock/skills code-review Spec axis, plus the Fowler smell baseline in `simplify`.
 - `1.0.0` shipped with project-bootstrap 1.5.0
 - Wired into quality-gate, ship-loop, and supervision-loop

@@ -9,7 +9,7 @@
 #   bash evals/run_eval.sh all
 #
 # Writes: evals/runs/<timestamp>/summary.txt
-# Requires: python3, pyyaml (pip install pyyaml)
+# Requires: python3 with pyyaml, or uv (supplies pyyaml on the fly)
 
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -24,18 +24,24 @@ echo "project-bootstrap eval: suite=${SUITE_ARG}" | tee "$RUN_ROOT/meta.txt"
 echo "root=$ROOT" | tee -a "$RUN_ROOT/meta.txt"
 echo "time=$TS" | tee -a "$RUN_ROOT/meta.txt"
 
-# Prefer venv-less system python; install pyyaml user-local if needed
+# The scorer needs PyYAML. Homebrew Python refuses `pip install --user` (PEP 668),
+# so borrow it through uv when the system python lacks it.
+PY=(python3)
 if ! python3 -c "import yaml" 2>/dev/null; then
-  echo "Installing PyYAML for scorer..." | tee -a "$RUN_ROOT/meta.txt"
-  python3 -m pip install --user pyyaml -q
+  if command -v uv >/dev/null 2>&1; then
+    PY=(uv run -q --with pyyaml python3)
+  else
+    echo "Installing PyYAML for scorer..." | tee -a "$RUN_ROOT/meta.txt"
+    python3 -m pip install --user pyyaml -q
+  fi
 fi
 
 set +e
-python3 evals/scripts/score_suite.py "$SUITE_ARG" | tee "$RUN_ROOT/summary.txt"
+"${PY[@]}" evals/scripts/score_suite.py "$SUITE_ARG" | tee "$RUN_ROOT/summary.txt"
 RC=${PIPESTATUS[0]}
 set -e
 
-python3 evals/scripts/score_suite.py "$SUITE_ARG" --json >"$RUN_ROOT/summary.json" || true
+"${PY[@]}" evals/scripts/score_suite.py "$SUITE_ARG" --json >"$RUN_ROOT/summary.json" || true
 
 echo "exit=$RC" | tee -a "$RUN_ROOT/meta.txt"
 echo "Wrote $RUN_ROOT"

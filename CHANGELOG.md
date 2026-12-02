@@ -3,7 +3,12 @@
 ## [1.5.2] - 2026-12-02
 
 ### Changed
-- quality-gate: every pass flags unrequested defensive drift (silently dropped requirements, unrequested policy, moral or privacy filters, arbitrary hardcoded caps or timeouts, and premature or over-mocked tests added outside the task's scope)
+- quality-gate and Review Suite SPEC: every pass flags unrequested defensive drift (silently dropped requirements, unrequested policy, moral or privacy filters, arbitrary hardcoded caps or timeouts, and premature or over-mocked tests added outside the task's scope)
+
+### Fixed
+- `validate-pr-ready.sh` no longer exits on its first failed check: `((ERRORS++))` from 0 returned 1 under `set -e`
+- `parse-pr-comments.sh` runs on the macOS system bash 3.2 (it used associative arrays), keeps every comment from an author instead of the last one, reads inline review comments and review summaries where Devin and similar tools post findings, and stops with its own error when `gh` fails
+- `evals/run_eval.sh` borrows PyYAML through `uv` when Homebrew Python refuses `pip install --user`
 
 ## [1.5.1] - 2026-07-16
 
